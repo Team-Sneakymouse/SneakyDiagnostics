@@ -65,6 +65,18 @@ class CapturePolicyTest {
         assertTrue(run(policy, WARM, 30, at -> minute(at, 700, 85, 200, 20, true), new ArrayList<>()).isEmpty());
     }
 
+    @Test void aGapStartsTheCountAgain() {
+        for (boolean capture : new boolean[]{true, false}) {
+            var policy = new CapturePolicy(START);
+            for (int i = 0; i < CapturePolicy.LAG_MINUTES - 1; i++) assertNull(policy.observe(lag(WARM.plus(Duration.ofMinutes(i))), List.of()));
+            Instant gap = WARM.plus(Duration.ofMinutes(CapturePolicy.LAG_MINUTES));
+            if (capture) assertNull(policy.observe(minute(gap, 940, 63, 85, 20, true), List.of()));
+            else policy.interrupted();
+            for (int i = 1; i < CapturePolicy.LAG_MINUTES; i++) assertNull(policy.observe(lag(gap.plus(Duration.ofMinutes(i))), List.of()));
+            assertNotNull(policy.observe(lag(gap.plus(Duration.ofMinutes(CapturePolicy.LAG_MINUTES))), List.of()));
+        }
+    }
+
     @Test void aWholeDayOfLagKeepsThePauseAndTheCap() {
         var policy = new CapturePolicy(START);
         var started = run(policy, WARM, 15 * 60, CapturePolicyTest::lag, new ArrayList<>());

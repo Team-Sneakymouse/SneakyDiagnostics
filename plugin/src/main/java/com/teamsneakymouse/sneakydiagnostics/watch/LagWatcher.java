@@ -28,6 +28,8 @@ public final class LagWatcher implements Listener, AutoCloseable {
         boolean collecting();
         void start(CaptureContext context);
         void stop(String reason);
+        /** Called once after every collector of an automatic capture has ended. */
+        void finished(String captureId);
     }
 
     private static final long MINUTE_NANOS = 60_000_000_000L, PAUSED_NANOS = 5 * MINUTE_NANOS;
@@ -85,6 +87,7 @@ public final class LagWatcher implements Listener, AutoCloseable {
 
     private void finish() {
         guard.finished();
+        captures.finished(running);
         lastCapture = String.format(Locale.ROOT, "%s (%.1f ms per tick before, %.1f during)", running, guard.before(), guard.during());
         running = null;
         if (guard.exhausted()) logger.warning("Automatic captures are off until the next restart: " + CostGuard.STRIKES + " in a row cost too much");
@@ -94,17 +97,19 @@ public final class LagWatcher implements Listener, AutoCloseable {
         long elapsed = now - windowStart;
         windowStart = now;
         // An empty server stops ticking; that gap says nothing about lag.
-        if (elapsed > PAUSED_NANOS) { ticks.clear(); gc.take(); captureSeen = false; watchNanos = 0; return; }
+        if (elapsed > PAUSED_NANOS) { ticks.clear(); gc.take(); captureSeen = false; watchNanos = 0; policy.interrupted(); return; }
         var runtime = Runtime.getRuntime();
         var pauses = gc.take();
         var load = CaptureContext.sampleWorkload();
+        long measured = System.nanoTime();
         var minute = new Minute(Instant.now(), elapsed / 1e9, ticks.count(), ticks.mean(), ticks.p95(), ticks.max(), ticks.over50(), ticks.over100(),
                 (runtime.totalMemory() - runtime.freeMemory()) >> 20, runtime.maxMemory() >> 20, gc.oldGenBytes() >> 20,
                 pauses.count(), pauses.millis(), pauses.maxMillis(), load.players(),
                 load.worlds().stream().mapToInt(world -> world.loadedChunks()).sum(), load.worlds().stream().mapToInt(world -> world.entities()).sum(),
-                captureSeen, (watchNanos + System.nanoTime() - now) / 1000);
+                captureSeen, (watchNanos + measured - now) / 1000);
         ticks.clear();
-        watchNanos = 0;
+        // onTick adds this whole tick afterwards; the part before "measured" is in the line above already.
+        watchNanos = now - measured;
         captureSeen = false;
         last = minute;
         files.execute(() -> {

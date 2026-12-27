@@ -77,6 +77,11 @@ public final class EntityCensusCollector implements DiagnosticCollector {
         scan.begin(seconds);
     }
 
+    /** Drops the paused cursor of this capture only, so that nobody has to resume or restart to free the collector. */
+    public void discardPaused(String captureId) {
+        if (resumable() && scan.context.id().equals(captureId)) scan = null;
+    }
+
     @Override public void stop(String reason) {
         if (active()) scan.finish(reason);
         if (reason.equals("plugin_disable") || reason.equals("start_error")) scan = null;

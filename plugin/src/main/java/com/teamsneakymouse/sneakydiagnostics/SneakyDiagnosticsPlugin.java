@@ -94,6 +94,7 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
                 coordinator.start(List.copyOf(collectors.values()), context, true, collector -> collector.start(context, worlds));
             }
             @Override public void stop(String reason) { for (var collector : collectors.values()) collector.stop(reason); }
+            @Override public void finished(String captureId) { entities.discardPaused(captureId); }
         };
     }
 

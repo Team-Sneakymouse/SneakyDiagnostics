@@ -40,8 +40,7 @@ public final class CapturePolicy {
     /** Counts the minute and returns the capture that is due, or null. A due capture stays due until it is in {@code past}. */
     public Decision observe(Minute minute, List<Past> past) {
         // Measuring changes the tick times, so a minute with a capture in it proves neither state.
-        if (minute.capturing()) return null;
-        if (minute.at().isBefore(watchingSince.plus(WARM_UP))) { lagging = healthy = 0; return null; }
+        if (minute.capturing() || minute.at().isBefore(watchingSince.plus(WARM_UP))) { interrupted(); return null; }
         lagging = isLagging(minute) ? lagging + 1 : 0;
         healthy = isHealthy(minute) ? healthy + 1 : 0;
         if (lagging >= LAG_MINUTES && allowed(LAG, minute.at(), past)) {
@@ -54,6 +53,9 @@ public final class CapturePolicy {
         }
         return null;
     }
+
+    /** Minutes only count in a row, so a gap in the measurements starts both counts again. */
+    public void interrupted() { lagging = healthy = 0; }
 
     static boolean allowed(String trigger, Instant now, List<Past> past) {
         boolean lag = trigger.equals(LAG);
