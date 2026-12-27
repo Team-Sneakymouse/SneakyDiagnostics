@@ -125,3 +125,11 @@ def test_capture_id_mismatch_and_not_a_directory(tmp_path):
         pass
     else:
         raise AssertionError("expected NotADirectoryError")
+
+
+def test_automatic_marker_is_not_an_unlisted_report(tmp_path):
+    root = fx.v2_capture(tmp_path)
+    (root / "automatic.json").write_text('{"schemaVersion": 2, "trigger": "lag"}')
+    cap = load_capture(root)
+    assert not any("automatic.json" in w for w in cap.warnings)
+    assert all(f.name != "automatic.json" for f in cap.files)

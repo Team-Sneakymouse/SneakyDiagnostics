@@ -18,6 +18,8 @@ import com.teamsneakymouse.sneakydiagnostics.integration.ProviderRegistry;
 import com.teamsneakymouse.sneakydiagnostics.report.ReportCommand;
 import com.teamsneakymouse.sneakydiagnostics.spark.SparkCollector;
 import com.teamsneakymouse.sneakydiagnostics.spark.ReflectiveSparkProfiler;
+import com.teamsneakymouse.sneakydiagnostics.watch.CapturePolicy;
+import com.teamsneakymouse.sneakydiagnostics.watch.LagWatcher;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,11 +42,13 @@ import org.bukkit.plugin.ServicePriority;
 /** Command routing and coordinated starts; collectors own their capture state. */
 public final class SneakyDiagnosticsPlugin extends JavaPlugin {
     private static final String REPORTS_PERMISSION = "sneakydiagnostics.reports";
+    private static final String AUTO_PERMISSION = "sneakydiagnostics.auto";
     private final Map<String, DiagnosticCollector> collectors = new LinkedHashMap<>();
     private EntityCensusCollector entities;
     private ReportWriter reports;
     private CaptureCoordinator coordinator;
     private ProviderRegistry providers;
+    private LagWatcher watcher;
 
     @Override public void onEnable() {
         reports = new ReportWriter(this);
@@ -58,7 +62,8 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
             if (!Bukkit.isPrimaryThread()) throw new IllegalStateException("Diagnostics lifecycle must run on the server thread");
         }, Bukkit::getCurrentTick);
         var plugins = new PluginCollector(providers, reports);
-        var spark = new SparkCollector(new ReflectiveSparkProfiler(getServer()), reports);
+        var profiler = new ReflectiveSparkProfiler(getServer());
+        var spark = new SparkCollector(profiler, reports);
         for (var collector : List.of(entities, timeline, scheduler, phases, packets, plugins, spark, connections)) collectors.put(collector.name(), collector);
         coordinator = new CaptureCoordinator(List.copyOf(collectors.values()));
         getServer().getPluginManager().registerEvents(timeline, this);
@@ -68,11 +73,32 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(packets, this);
         getServer().getPluginManager().registerEvents(plugins, this);
         getServer().getPluginManager().registerEvents(spark, this);
+        watcher = new LagWatcher(getLogger(), getDataFolder().toPath(), automaticCaptures(profiler), reports::execute);
+        getServer().getPluginManager().registerEvents(watcher, this);
         getServer().getServicesManager().register(Diagnostics.class, providers, this, ServicePriority.Normal);
-        getLogger().info("Ready; /diagnostics <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>. Collection is manual.");
+        getLogger().info("Ready; /diagnostics <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>. /diagnostics auto <status|on|off> controls the automatic captures.");
+    }
+
+    private LagWatcher.Captures automaticCaptures(ReflectiveSparkProfiler profiler) {
+        return new LagWatcher.Captures() {
+            @Override public boolean free() {
+                // A paused census would be discarded by a new one, and spark can hold one profile only.
+                return !entities.resumable() && collectors.values().stream().noneMatch(DiagnosticCollector::busy) && !profiler.inUse();
+            }
+            @Override public boolean collecting() {
+                for (var collector : collectors.values()) if (collector.active()) return true;
+                return false;
+            }
+            @Override public void start(CaptureContext context) {
+                List<World> worlds = Bukkit.getWorlds();
+                coordinator.start(List.copyOf(collectors.values()), context, true, collector -> collector.start(context, worlds));
+            }
+            @Override public void stop(String reason) { for (var collector : collectors.values()) collector.stop(reason); }
+        };
     }
 
     @Override public void onDisable() {
+        if (watcher != null) watcher.close();
         for (var collector : collectors.values()) collector.stop("plugin_disable");
         if (providers != null) providers.close();
         getServer().getServicesManager().unregisterAll(this);
@@ -83,6 +109,7 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         boolean legacy = command.getName().equalsIgnoreCase("entitycensus");
         if (!legacy && args.length > 0 && args[0].equalsIgnoreCase("reports")) return reportsCommand(sender, args);
+        if (!legacy && args.length > 0 && args[0].equalsIgnoreCase("auto")) return autoCommand(sender, args);
         String name = legacy ? "entities" : args.length == 0 ? "all" : args[0].toLowerCase(Locale.ROOT);
         if (!name.equals("all") && !collectors.containsKey(name)) { help(sender, label); return true; }
         if (!allowed(sender, name, legacy)) { sender.sendMessage("Missing permission: " + (legacy ? "sneaky.entitycensus" : "sneakydiagnostics." + name)); return true; }
@@ -93,6 +120,8 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
         try {
             switch (action) {
                 case "start" -> {
+                    if (watcher.capturing()) throw new IllegalStateException("An automatic capture is running for up to "
+                            + CapturePolicy.CAPTURE_SECONDS + " seconds. Try again after it, or use /" + label + " auto off to end it now.");
                     if (name.equals("connections")) {
                         var parsed = ConnectionArguments.start(options, playerName -> {
                             var player = Bukkit.getPlayerExact(playerName);
@@ -181,6 +210,17 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
         return true;
     }
 
+    private boolean autoCommand(CommandSender sender, String[] args) {
+        if (!sender.hasPermission(AUTO_PERMISSION)) { sender.sendMessage("Missing permission: " + AUTO_PERMISSION); return true; }
+        try {
+            if (args.length > 2) throw new IllegalArgumentException("/diagnostics auto <status|on|off>");
+            for (String line : watcher.command(args.length == 1 ? "status" : args[1].toLowerCase(Locale.ROOT))) sender.sendMessage(line);
+        } catch (IllegalArgumentException e) {
+            sender.sendMessage(e.getMessage());
+        }
+        return true;
+    }
+
     private static void noOptions(String[] options) {
         if (options.length != 0) throw new IllegalArgumentException("status and stop take no additional arguments");
     }
@@ -191,11 +231,25 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
 
     private static void help(CommandSender sender, String label) {
         sender.sendMessage("/" + label + " <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>; entities also supports resume. "
-                + "plugins start [seconds] [provider ...]; all start [seconds] [world] [plugins=<provider>,<provider>].");
+                + "plugins start [seconds] [provider ...]; all start [seconds] [world] [plugins=<provider>,<provider>]. "
+                + "/" + label + " auto <status|on|off> for the automatic captures; /" + label + " reports <list|prune>.");
     }
 
     @Override public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         boolean legacy = command.getName().equalsIgnoreCase("entitycensus");
+        if (!legacy && args.length > 0 && sender.hasPermission(AUTO_PERMISSION)) {
+            String typed = args[args.length - 1].toLowerCase(Locale.ROOT);
+            if (args.length == 2 && args[0].equalsIgnoreCase("auto")) return List.of("status", "on", "off").stream().filter(option -> option.startsWith(typed)).toList();
+            if (args.length == 1 && "auto".startsWith(typed)) {
+                var names = new ArrayList<>(reportCompletions(sender, command, alias, args, false));
+                names.add("auto");
+                return names;
+            }
+        }
+        return reportCompletions(sender, command, alias, args, legacy);
+    }
+
+    private List<String> reportCompletions(CommandSender sender, Command command, String alias, String[] args, boolean legacy) {
         if (legacy || args.length == 0 || !sender.hasPermission(REPORTS_PERMISSION)) return collectorCompletions(sender, command, alias, args);
         if (args[0].equalsIgnoreCase("reports")) return ReportCommand.complete(Arrays.copyOfRange(args, 1, args.length));
         if (args.length != 1) return collectorCompletions(sender, command, alias, args);
