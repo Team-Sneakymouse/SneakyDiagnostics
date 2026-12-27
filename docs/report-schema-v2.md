@@ -545,6 +545,23 @@ identities, no payloads, no bytes on the wire. Hook sites are listed in the
   last active collector of the capture finishes and is `null` if that never happens.
 - `sha256` is of the file as stored (compressed if compressed).
 
+## `automatic.json`
+
+Present only in captures that the lag watcher started; written before the first report and not listed in the manifest.
+Additive: readers that do not know it ignore it.
+
+```json
+{ "schemaVersion": 2, "captureId": "...", "captureStartedAt": "...", "trigger": "lag", "why": "...",
+  "minuteBefore": { "tps": 15.6, "mspt": 63.5, "p95": 115.0, "max": 310.6, "ticks": 938, "over100": 85,
+                    "players": 35, "heapMb": 11245, "oldGenMb": 10174 } }
+```
+
+- `trigger` is `lag` or `healthy`. `minuteBefore` is the minute that led to the capture, without any measuring, so
+  `minuteBefore.mspt` against the timeline's mean shows what the capture cost. Times are milliseconds, `heapMb` is used heap
+  including garbage, `oldGenMb` is 0 when the collector has no old generation.
+- Reports of a capture that was stopped by its own cost have the reason `automatic_cost`; `automatic_off` means it was
+  switched off while running.
+
 ## Report management
 
 ```text
@@ -556,7 +573,7 @@ identities, no payloads, no bytes on the wire. Hook sites are listed in the
   count and size, newest first.
 - `prune` without `confirm` only lists what would be deleted. With `confirm` it deletes all but the
   newest `n` capture folders (by capture start), never one that is active or has a pending write.
-  There is no automatic deletion.
+  Only automatic captures (see `automatic.json`) are deleted automatically.
 
 ## Compatibility
 

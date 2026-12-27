@@ -2,7 +2,7 @@ name: SneakyDiagnostics
 version: '${version}'
 main: com.teamsneakymouse.sneakydiagnostics.SneakyDiagnosticsPlugin
 api-version: '26.2'
-description: On-demand diagnostics for investigating server performance and connections
+description: On-demand and automatic diagnostics for investigating server performance and connections
 author: Team Sneakymouse
 website: https://github.com/Team-Sneakymouse/SneakyDiagnostics
 softdepend: [spark]
@@ -10,7 +10,7 @@ commands:
   sneakydiagnostics:
     aliases: [diagnostics]
     description: Collect server diagnostics
-    usage: /<command> <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>
+    usage: /<command> <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>, or <auto|reports> ...
   entitycensus:
     description: Collect a loaded-entity census (compatibility command)
     usage: /<command> <start [world] [seconds]|resume [seconds]|status|stop>
@@ -30,6 +30,9 @@ permissions:
       sneakydiagnostics.connections: true
   sneakydiagnostics.reports:
     description: List and prune saved capture folders (not implied by sneakydiagnostics.all)
+    default: op
+  sneakydiagnostics.auto:
+    description: See and switch the automatic captures (not implied by sneakydiagnostics.all)
     default: op
   sneakydiagnostics.connections:
     description: Collect and control connection latency reports

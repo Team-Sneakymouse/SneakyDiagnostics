@@ -182,5 +182,8 @@ public final class ReportWriter implements ReportSink, AutoCloseable {
         }
     }
 
+    /** Runs file work on the writer thread, in order with the reports. The task must catch its own exceptions. */
+    public void execute(Runnable task) { worker.execute(task); }
+
     @Override public void close() { worker.shutdown(); }
 }

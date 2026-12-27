@@ -56,6 +56,18 @@ class EntityCensusCollectorTest {
         assertEquals(1000, complete.sampledEntities());
     }
 
+    @Test void onlyItsOwnCaptureCanDropAPausedCensus() {
+        var fixture = new Fixture();
+        fixture.start();
+        fixture.runUntilSampled();
+        fixture.collector.stop("manual_stop");
+        String id = fixture.reports.getFirst().get("captureId").toString();
+        fixture.collector.discardPaused("another capture");
+        assertTrue(fixture.collector.resumable());
+        fixture.collector.discardPaused(id);
+        assertFalse(fixture.collector.resumable());
+    }
+
     @Test void unloadingPausedChunkDoesNotReadRemainingEntitiesAndMarksCoverageIncomplete() {
         var fixture = new Fixture();
         fixture.start();

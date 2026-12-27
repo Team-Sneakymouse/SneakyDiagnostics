@@ -42,6 +42,17 @@ public final class ReflectiveSparkProfiler implements SparkProfiler {
         return new Access(platform.get()).open(captureId);
     }
 
+    @Override public boolean inUse() {
+        try {
+            var access = new Access(platform.get());
+            Object sampler = invoke(access.active, access.container);
+            return sampler != null && !Boolean.TRUE.equals(call(sampler, "isRunningInBackground"));
+        } catch (Exception | LinkageError e) {
+            // No usable spark: the capture skips the profile and cancels nothing.
+            return false;
+        }
+    }
+
     /** Resolve every required method before starting a sampler, so incompatible versions stay idle. */
     static final class Access {
         final Object platform;

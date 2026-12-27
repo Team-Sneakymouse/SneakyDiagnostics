@@ -207,7 +207,7 @@ def load_capture(path: str | os.PathLike[str], *, max_bytes: int | None = None, 
         if child.is_symlink():
             cap.warnings.append(f"{child.name}: symbolic link ignored")
             continue
-        if not child.is_file() or child.name == "manifest.json":
+        if not child.is_file() or child.name in ("manifest.json", "automatic.json"):
             continue
         e = entries.get(child.name)
         if e is None:

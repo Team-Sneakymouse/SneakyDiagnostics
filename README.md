@@ -1,6 +1,6 @@
 # SneakyDiagnostics
 
-Paper 26.2+ and Velocity 3.4 diagnostics plugin for investigating server performance and connection issues. Java 25 is required. Collection is manual. Paper collectors cover connections, entities, the tick timeline, public scheduler state, registered plugin probes, optional spark profiles, and optional Ignite scheduler and tick-phase instrumentation. Velocity supports connection captures.
+Paper 26.2+ and Velocity 3.4 diagnostics plugin for investigating server performance and connection issues. Java 25 is required. Captures are started by hand or, on Paper, by the [lag watcher](#automatic-captures). Paper collectors cover connections, entities, the tick timeline, public scheduler state, registered plugin probes, optional spark profiles, and optional Ignite scheduler and tick-phase instrumentation. Velocity supports connection captures.
 
 ## Build and install
 
@@ -71,7 +71,7 @@ A JSON report whose serialized size exceeds 1 MiB is written gzip-compressed as 
 
 Each capture folder also holds `manifest.json`, an index of that capture only (overlapping captures have their own folders and manifests). It records the server and Java versions, the diagnostics version, every enabled plugin with its version, and workload counts at the start and end of the capture: online player count and, per world, loaded chunks and entities. Player names, UUIDs and locations are never included. `workload.atEnd` is sampled when the capture's last active collector finishes and is `null` if that never happens. Its `files` array lists every file written so far with its collector, segment, size as stored (`bytes`), `uncompressedBytes`, the SHA-256 of the file as stored, `complete`, `reason`, and `writtenAt`. Resumed census segments (`entities-2.json`) appear as additional entries. The manifest is rewritten after every file through a temporary file and an atomic move, so it is valid at any moment, including after a partial capture or an interrupted server.
 
-Reports are never deleted automatically. List and prune them with:
+Captures started by hand are never deleted automatically. List and prune them with:
 
 ```text
 /diagnostics reports list
@@ -80,6 +80,23 @@ Reports are never deleted automatically. List and prune them with:
 ```
 
 `reports list` shows each capture folder's id, age, file count and total size, newest first by capture start. The start time comes from the manifest, otherwise from a report header, otherwise from the folder's modification time, so older UUIDv4 folders and new UUIDv7 folders sort together. `reports prune keep <n>` without `confirm` only prints what it would delete. With `confirm` it deletes every capture folder except the newest `n`. A capture that is still running (including a paused, resumable census) or has a report being written is skipped and reported. Only directories directly under `reports/` whose names are capture IDs are considered; symbolic links are ignored and never followed, a folder containing an unexpected subdirectory is left untouched and reported, and I/O errors are reported per folder. Requires `sneakydiagnostics.reports` (default operator). It is not part of `sneakydiagnostics.all`, because it deletes data.
+
+## Automatic captures
+
+On Paper a watcher always runs. It adds each tick's duration to an array and once a minute appends one line to `plugins/SneakyDiagnostics/watch/minutes-<UTC day>.csv`: ticks per second, tick times (mean, 95th percentile, longest, over 50 and 100 ms), heap and old generation, garbage collection pauses, and the numbers of players, loaded chunks and entities. No names, UUIDs, locations or chat. The last column is what the watcher itself cost in that minute. Files are kept for 60 days (about 13 MB).
+
+From those minutes it starts a normal coordinated capture of 30 seconds:
+
+| Trigger | When | Pause | Per UTC day |
+| --- | --- | --- | --- |
+| `lag` | 3 minutes in a row below 17.5 TPS, or with 5% of ticks over 100 ms, and somebody online | 90 minutes | 4 |
+| `healthy` | 10 minutes in a row at 19.5 TPS or more and at most 45 ms per tick with 5 or more players, to compare with | 4 hours | 2 |
+
+There are also 30 minutes between any two automatic captures and none in the first 10 minutes after a start. None starts while a collector runs or writes, while a census somebody paused by hand can be resumed (an automatic capture drops its own unfinished census when it ends), while somebody runs their own spark profile, with less than 2 GB of free disk space, or with more than 98% of the heap in use. Like a manual capture, it replaces spark's background profiler. If ticks during the capture get slower than 1.5 times the minute before plus 10 ms, it stops with the reason `automatic_cost`; after two such captures in a row there are no more until the next restart.
+
+The capture folder holds `automatic.json` with the trigger and the minute before it. That file is also what counts for the pauses and caps after a restart. Before each automatic capture the oldest automatic ones beyond 60 captures or 600 MB are deleted; a folder without a valid `automatic.json` is never deleted.
+
+`/diagnostics auto <status|on|off>` needs `sneakydiagnostics.auto` (default operator, not part of `sneakydiagnostics.all`). `off` ends a running automatic capture and stays off after a restart; the one line a minute goes on. The numbers are constants in `CapturePolicy`, `CostGuard`, `AutomaticCaptures` and `WatchLog`.
 
 New capture IDs use UUIDv7 with the capture start's Unix millisecond timestamp, so their folder names sort chronologically to millisecond precision. IDs created within the same millisecond have random ordering. Existing UUIDv4 capture folders retain their IDs and do not sort chronologically alongside new captures; use report timestamps when comparing both formats.
 
@@ -107,7 +124,7 @@ CI follows SneakyDiscordLink's Infisical OIDC setup. The repository must have ac
 
 For publishing from a local checkout, supply Gradle properties `sneakyrpUsername` and `sneakyrpPassword` outside the repository (for example in the user Gradle properties file), then run `publishAll`. The original `publishMavenPublicationToSneakyrpRepository` command remains an alias that publishes the API, plugin and companion. Never commit credentials. Root `publishToMavenLocal` can verify all three publications without remote credentials.
 
-`SneakyDiagnosticsPlugin` owns lifecycle and command routing. The `capture` package validates coordinated starts, shares capture identity and time, and serializes detached reports off the server thread. `entity`, `timeline`, `scheduler`, `phases`, `packets`, and `integration` own their collection state. The Paper plugin uses public APIs; the optional Ignite companion instruments scheduler and tick internals. There is no automatic capture.
+`SneakyDiagnosticsPlugin` owns lifecycle and command routing. The `capture` package validates coordinated starts, shares capture identity and time, and serializes detached reports off the server thread. `entity`, `timeline`, `scheduler`, `phases`, `packets`, and `integration` own their collection state. The Paper plugin uses public APIs; the optional Ignite companion instruments scheduler and tick internals. `watch` owns the lag watcher and decides when an automatic capture starts.
 
 The original entity fields, chunk groups, and `entities-*.json` filename pattern are preserved; capture identity, coverage, and sections are additive. Files now live in capture subdirectories; resumed files contain separate segments. Update collection/analysis scripts to discover those directories and combine segments rather than assuming one file is the entire census. Remove the old `SneakyEntityCensus` JAR when installing this plugin to avoid duplicate `/entitycensus` registrations.
 
@@ -131,7 +148,7 @@ The scanner has a wall-clock budget of 50 ms of slice time per wall second, spre
 
 Only loaded chunks with entities already loaded are read. No chunks are loaded or held with tickets. Bukkit state is accessed on the server thread; report grouping and serialization happen on a separate writer thread using detached records. Each world's loaded-chunk list is obtained when that world is reached. New chunks and entities can appear during collection; this is an incremental census, not a simultaneous snapshot. Resume keeps references to the pending chunk/entity arrays and up to 500,000 deduplication UUIDs. It rechecks chunk/world availability and entity validity; it does not revisit entities arriving in chunks already processed. Per-entity observation offsets and skip/error counters expose some of that uncertainty. UUID deduplication avoids counting an entity twice if it moves between chunks or between segments.
 
-Label lists are capped at 64 entries and each label at 128 characters, with truncation flagged. Report files are not automatically deleted; see `reports prune`. On plugin disable an active partial report is queued, and the writer is allowed to finish; an abrupt process exit can still interrupt a write.
+Label lists are capped at 64 entries and each label at 128 characters, with truncation flagged. Only automatic captures are deleted automatically; see `reports prune` for the others. On plugin disable an active partial report is queued, and the writer is allowed to finish; an abrupt process exit can still interrupt a write.
 
 Tracking subscriptions are not measurements of tracker CPU time, update frequency, or rejected visibility checks. This plugin identifies candidate groups for a subsequent targeted NMS probe if necessary.
 
@@ -165,7 +182,7 @@ Each process writes a local `reports/<capture-id>/connections-1.json` under its 
 
 The recorder samples public API cached ping values at most once per second. Paper calls `Player.getPing()` on the server thread; Velocity calls its public `Player.getPing()` from a scheduled task. These are application-level estimates, not fresh probes or pure network RTT. Identical successive values do not demonstrate that a keepalive reply arrived during each second. Velocity's `-1` ping remains unknown and is excluded from percentiles/threshold counts; empty populations have no percentile. Neither API reading is an isolated measurement of the proxy-to-Paper link. See the [Paper ping contract](https://jd.papermc.io/paper/26.2/org/bukkit/entity/Player.html#getPing()) and [Velocity ping contract](https://jd.papermc.io/velocity/3.4.0/com/velocitypowered/api/proxy/Player.html#getPing()).
 
-Sample gaps expose delayed observation; missed seconds are never backfilled. Paper tick stalls delay sampling and capture completion. Proxy scheduling can also be delayed. No new sample begins at or after the requested wall-clock deadline; individual API reads cannot be preempted. No final late snapshot is fabricated. These are incremental observations, not simultaneous snapshots; proxy membership may change during a sample. Collection overhead is reported; serialization runs on a separate writer thread. Manual stops and shutdown produce partial reports. Abrupt process termination can interrupt writing. No automatic capture, upload, report deletion, active ping traffic, or packet interception is added.
+Sample gaps expose delayed observation; missed seconds are never backfilled. Paper tick stalls delay sampling and capture completion. Proxy scheduling can also be delayed. No new sample begins at or after the requested wall-clock deadline; individual API reads cannot be preempted. No final late snapshot is fabricated. These are incremental observations, not simultaneous snapshots; proxy membership may change during a sample. Collection overhead is reported; serialization runs on a separate writer thread. Manual stops and shutdown produce partial reports. Abrupt process termination can interrupt writing. No upload, report deletion, active ping traffic, or packet interception is added.
 
 Reads are bounded to 512 players per sample, 4,096 distinct player identities per capture, and 250,000 retained player rows. After a cap is reached, omitted player counts and `truncated` expose incomplete coverage; retained players may be a biased subset. Backend labels are capped at 128 characters. Read errors are counted without exporting exception text. Unknown ping values, read errors, truncation, early stops, or no samples mark the report incomplete. Player UUIDs are used only in memory to assign capture-local numbers; names, UUIDs, IP addresses and packet contents are omitted from reports.
 
