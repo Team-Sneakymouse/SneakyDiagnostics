@@ -44,7 +44,7 @@ tasks.register<Test>("verifyVoice") {
 
 tasks.processResources {
     inputs.property("version", project.version.toString())
-    filesMatching(listOf("plugin.yml", "velocity-plugin.json")) { expand("version" to project.version.toString()) }
+    filesMatching(listOf("paper-plugin.yml", "velocity-plugin.json")) { expand("version" to project.version.toString()) }
 }
 
 // Opt-in contract/export proof against a real bundled spark JAR, without starting Minecraft.

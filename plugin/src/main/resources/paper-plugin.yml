@@ -5,16 +5,18 @@ api-version: '26.2'
 description: On-demand and automatic diagnostics for investigating server performance and connections
 author: Team Sneakymouse
 website: https://github.com/Team-Sneakymouse/SneakyDiagnostics
-softdepend: [spark]
-commands:
-  sneakydiagnostics:
-    aliases: [diagnostics]
-    description: Collect server diagnostics
-    usage: /<command> <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>, or <auto|reports> ...
-  entitycensus:
-    description: Collect a loaded-entity census (compatibility command)
-    usage: /<command> <start [world] [seconds]|resume [seconds]|status|stop>
-    permission: sneaky.entitycensus
+
+# Commands are registered in SneakyDiagnosticsPlugin.onEnable.
+
+dependencies:
+  server:
+    # Only the standalone spark plugin: the spark that Paper bundles is no plugin, and no entry reaches it.
+    # BEFORE, so that it stops after this plugin: onDisable has the report writer finish and export a running profile.
+    spark:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
 permissions:
   sneakydiagnostics.all:
     description: Collect and control all diagnostics together

@@ -51,6 +51,10 @@ public final class SneakyDiagnosticsPlugin extends JavaPlugin {
     private LagWatcher watcher;
 
     @Override public void onEnable() {
+        ExecutorCommand.register(this, "sneakydiagnostics", List.of("diagnostics"), null, "Collect server diagnostics",
+                "/<command> <entities|timeline|scheduler|phases|packets|plugins|spark|connections|all> <start|status|stop>, or <auto|reports> ...", this, null);
+        ExecutorCommand.register(this, "entitycensus", List.of(), "sneaky.entitycensus", "Collect a loaded-entity census (compatibility command)",
+                "/<command> <start [world] [seconds]|resume [seconds]|status|stop>", this, null);
         reports = new ReportWriter(this);
         entities = new EntityCensusCollector(this, reports);
         var timeline = new TimelineCollector(reports);
