@@ -11,7 +11,7 @@ website: https://github.com/Team-Sneakymouse/SneakyDiagnostics
 dependencies:
   server:
     # Only the standalone spark plugin: the spark that Paper bundles is no plugin, and no entry reaches it.
-    # BEFORE, so that it stops after this plugin: onDisable has the report writer finish and export a running profile.
+    # BEFORE, so that it stops after this plugin: onDisable queues the export of a running profile, which still needs spark.
     spark:
       load: BEFORE
       required: false
